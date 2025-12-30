@@ -61,6 +61,7 @@ const HTTP_STATUS_MESSAGES = [
     417 => 'expectation failed',
     418 => "i'm a teapot",
     422 => 'unprocessable entity',
+    429 => 'too many requests',
     423 => 'locked',
     424 => 'failed dependency',
     425 => 'unordered collection',

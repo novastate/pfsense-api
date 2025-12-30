@@ -159,7 +159,8 @@ class DateTimeField extends Field {
         $errors = DateTime::getLastErrors();
 
         # This is not a valid datetime string if there are warnings
-        if ($errors['warning_count']) {
+        # Note: getLastErrors() returns false in PHP 8.1+ when there are no errors
+        if ($errors !== false && ($errors['warning_count'] ?? 0) > 0) {
             return false;
         }
 

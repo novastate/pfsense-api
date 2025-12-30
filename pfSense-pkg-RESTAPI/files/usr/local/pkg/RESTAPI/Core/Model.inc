@@ -18,6 +18,7 @@ namespace RESTAPI\Core;
 require_once 'RESTAPI/autoloader.inc';
 
 use RESTAPI;
+use RESTAPI\Models\RESTAPISettings;
 use RESTAPI\Responses\ConflictError;
 use RESTAPI\Responses\ForbiddenError;
 use RESTAPI\Responses\NotFoundError;
@@ -404,7 +405,7 @@ class Model {
         unset($options['async']);
 
         # Set the placement index if given and is a positive integer
-        if (is_integer($options['placement']) and $options['placement'] >= 0) {
+        if (is_int($options['placement']) and $options['placement'] >= 0) {
             $this->placement = $options['placement'];
             unset($options['placement']);
         }
@@ -2087,6 +2088,9 @@ class Model {
 
             # Refresh the initial object
             $this->initial_object = $this->copy();
+
+            # Dispatch webhook event for create
+            $this->dispatch_webhook_event('created');
         }
 
         # Return the current representation of this object
@@ -2146,6 +2150,9 @@ class Model {
      * @return Model Returns the updated Model object (this object).
      */
     final public function update(bool $apply = false, bool $append = false, bool $remove = false): Model {
+        # Capture the initial state for webhook event (before any changes)
+        $initial_model_for_event = $this->initial_object?->copy();
+
         # Append changes to the many enabled fields if requested. This must be done before validation.
         if ($append) {
             $this->append_array_changes();
@@ -2177,6 +2184,9 @@ class Model {
 
             # Refresh the initial object
             $this->initial_object = $this->copy();
+
+            # Dispatch webhook event for update (pass initial state for changes comparison)
+            $this->dispatch_webhook_event('updated', $initial_model_for_event);
         }
 
         # Return the current representation of this object
@@ -2355,6 +2365,9 @@ class Model {
 
             # Refresh the initial object
             $this->initial_object = $this->copy();
+
+            # Dispatch webhook event for delete
+            $this->dispatch_webhook_event('deleted');
         }
 
         # Return the current representation of this object
@@ -2429,5 +2442,53 @@ class Model {
         return $shortnames
             ? array_map(fn($class) => (new $class())->get_class_shortname(), $model_classes)
             : $model_classes;
+    }
+
+    /**
+     * Dispatches a webhook event for this Model operation.
+     * @param string $action The action that triggered the event (created, updated, deleted).
+     * @param Model|null $initial_model For update events, the model state before the update.
+     */
+    protected function dispatch_webhook_event(string $action, ?Model $initial_model = null): void {
+        # Check if webhooks are enabled
+        try {
+            $settings = RESTAPISettings::get_pkg_config();
+            if (($settings['webhooks_enabled'] ?? 'disabled') !== 'enabled') {
+                return;
+            }
+        } catch (\Exception $e) {
+            # If we can't read settings, silently skip webhook dispatch
+            return;
+        }
+
+        # Don't dispatch events for the Webhook model itself to avoid loops
+        if ($this->get_class_shortname() === 'Webhook') {
+            return;
+        }
+
+        # Create the appropriate event based on action
+        try {
+            switch ($action) {
+                case 'created':
+                    $event = Event::from_model_create($this, $this->client);
+                    break;
+                case 'updated':
+                    $event = Event::from_model_update($this, $initial_model ?? $this, $this->client);
+                    break;
+                case 'deleted':
+                    $event = Event::from_model_delete($this, $this->client);
+                    break;
+                default:
+                    return;
+            }
+
+            # Dispatch the event to all matching webhooks
+            WebhookDispatcher::dispatch($event, async: true);
+        } catch (\Exception $e) {
+            # Log error but don't fail the operation
+            openlog('restapi', LOG_PID, LOG_LOCAL0);
+            syslog(LOG_WARNING, "Failed to dispatch webhook event: " . $e->getMessage());
+            closelog();
+        }
     }
 }

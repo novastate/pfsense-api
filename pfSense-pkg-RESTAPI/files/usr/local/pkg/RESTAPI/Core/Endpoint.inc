@@ -29,8 +29,12 @@ use RESTAPI\Responses\NotAcceptableError;
 use RESTAPI\Responses\ServerError;
 use RESTAPI\Responses\ServiceUnavailableError;
 use RESTAPI\Responses\Success;
+use RESTAPI\Responses\TooManyRequestsError;
 use RESTAPI\Responses\ValidationError;
 use function RESTAPI\Core\Tools\is_assoc_array;
+
+# Import AuditLogger for request logging
+use RESTAPI\Core\AuditLogger;
 
 /**
  * Defines an API Endpoint, encapsulating attributes essential for generating the PHP endpoint in the pfSense webroot,
@@ -361,6 +365,26 @@ class Endpoint {
     public bool $remove = false;
 
     /**
+     * @var string $request_id
+     * A unique identifier for the current API request. This can be used for tracing and debugging.
+     * If the client provides an X-Request-ID header, that value will be used. Otherwise, a new UUID v4 will be generated.
+     */
+    public string $request_id;
+
+    /**
+     * @var string|null $cursor
+     * The cursor for cursor-based pagination. If provided, the API will use cursor pagination instead of
+     * limit/offset pagination. Cursors are base64-encoded strings that encode the position in the dataset.
+     */
+    public ?string $cursor = null;
+
+    /**
+     * @var CursorPagination|null $cursor_pagination
+     * The CursorPagination instance for handling cursor-based pagination.
+     */
+    protected ?CursorPagination $cursor_pagination = null;
+
+    /**
      * Sets values whenever the Endpoint object is crated.
      */
     public function __construct() {
@@ -368,7 +392,7 @@ class Endpoint {
         error_reporting(E_ERROR);
 
         # Fetch request method whenever the object is first created.
-        $this->request_method = strtoupper($_SERVER['REQUEST_METHOD']);
+        $this->request_method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
         # Assign the default $resource_links value if not specified by a child class
         $this->resource_link_set = $this->resource_link_set ?: new ResourceLinkSet();
@@ -428,8 +452,9 @@ class Endpoint {
     private function set_default_tag(): void {
         # Only assume the default if a tag was not set
         if (!$this->tag) {
-            # Set the tag for this URL according to it's root namespace (the section in URL after /api/v2/)
-            $this->tag = strtoupper(explode('/', $this->url)[3]);
+            # Set the tag for this URL according to its root namespace (the section in URL after /api/v2/)
+            $url_parts = explode('/', $this->url);
+            $this->tag = strtoupper($url_parts[3] ?? 'MISC');
         }
     }
 
@@ -494,6 +519,30 @@ class Endpoint {
             href: $next_url,
             use_namespace: false,
         );
+    }
+
+    /**
+     * Sets cursor-based pagination links in the resource link set.
+     * @param array $pagination_info The pagination info from CursorPagination::paginate().
+     */
+    public function get_cursor_pagination_resource_links(array $pagination_info): void {
+        $links = CursorPagination::create_pagination_links($this->url, $pagination_info);
+
+        if (isset($links['prev'])) {
+            $this->resource_link_set->resource_links[] = new ResourceLink(
+                rel: 'prev',
+                href: $links['prev'],
+                use_namespace: false,
+            );
+        }
+
+        if (isset($links['next'])) {
+            $this->resource_link_set->resource_links[] = new ResourceLink(
+                rel: 'next',
+                href: $links['next'],
+                use_namespace: false,
+            );
+        }
     }
 
     /**
@@ -664,7 +713,7 @@ class Endpoint {
      */
     private function check_interface_allowed(): void {
         # Variables
-        $server_ip = $_SERVER['SERVER_ADDR'];
+        $server_ip = $_SERVER['SERVER_ADDR'] ?? '127.0.0.1';
         $allowed_interfaces = $this->restapi_settings->allowed_interfaces->value;
 
         # Allow any interface if the allowed interfaces is empty or the ignore_interfaces flag is set
@@ -701,6 +750,15 @@ class Endpoint {
             message: 'The requested action is not allowed by admin policy',
             response_id: 'ENDPOINT_INTERFACE_NOT_ALLOWED',
         );
+    }
+
+    /**
+     * Checks if the current request exceeds rate limits.
+     * @throws TooManyRequestsError When rate limit is exceeded.
+     */
+    private function check_rate_limit(): void {
+        $rate_limiter = new RateLimiter();
+        $rate_limiter->check();
     }
 
     /**
@@ -960,7 +1018,7 @@ class Endpoint {
         # Only validate this field if the client specifically requested it in the request data
         if (isset($this->request_data['limit'])) {
             # Ensure value is an integer
-            if (!is_integer($this->request_data['limit'])) {
+            if (!is_int($this->request_data['limit'])) {
                 throw new ValidationError(
                     message: 'Field `limit` must be of type `integer`.',
                     response_id: 'ENDPOINT_LIMIT_FIELD_INVALID_TYPE',
@@ -983,7 +1041,7 @@ class Endpoint {
         # Only validate this field if the client specifically requested it in the request data
         if (isset($this->request_data['offset'])) {
             # Ensure value is an integer
-            if (!is_integer($this->request_data['offset'])) {
+            if (!is_int($this->request_data['offset'])) {
                 throw new ValidationError(
                     message: 'Field `offset` must be of type `integer`.',
                     response_id: 'ENDPOINT_OFFSET_FIELD_INVALID_TYPE',
@@ -993,6 +1051,33 @@ class Endpoint {
             # Update the offset property to use the client's requested value and remove it from the request data
             $this->offset = $this->request_data['offset'];
             unset($this->request_data['offset']);
+        }
+    }
+
+    /**
+     * Validates and initializes cursor-based pagination if a cursor is provided.
+     * @note Cursor pagination takes precedence over limit/offset pagination.
+     */
+    private function validate_cursor(): void {
+        # Only process if cursor is provided
+        if (isset($this->request_data['cursor'])) {
+            # Ensure cursor is a string
+            if (!is_string($this->request_data['cursor'])) {
+                throw new ValidationError(
+                    message: 'Field `cursor` must be of type `string`.',
+                    response_id: 'ENDPOINT_CURSOR_FIELD_INVALID_TYPE',
+                );
+            }
+
+            $this->cursor = $this->request_data['cursor'];
+            unset($this->request_data['cursor']);
+
+            # Initialize cursor pagination
+            $this->cursor_pagination = new CursorPagination(
+                cursor: $this->cursor,
+                limit: $this->limit ?: CursorPagination::DEFAULT_LIMIT,
+                sort_field: is_array($this->sort_by) ? ($this->sort_by[0] ?? 'id') : ($this->sort_by ?? 'id'),
+            );
         }
     }
 
@@ -1019,6 +1104,41 @@ class Endpoint {
         $this->validate_remove();
         $this->validate_limit();
         $this->validate_offset();
+        $this->validate_cursor();
+    }
+
+    /**
+     * Generates a UUID v4 for request correlation.
+     * @return string The generated UUID.
+     */
+    private function generate_request_id(): string {
+        $data = random_bytes(16);
+        $data[6] = chr(ord($data[6]) & 0x0f | 0x40);
+        $data[8] = chr(ord($data[8]) & 0x3f | 0x80);
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($data), 4));
+    }
+
+    /**
+     * Initializes the request ID from the X-Request-ID header or generates a new one.
+     * Also validates that an incoming request ID is in a safe format.
+     */
+    private function init_request_id(): void {
+        # Check for incoming X-Request-ID header
+        $incoming_id = $_SERVER['HTTP_X_REQUEST_ID'] ?? null;
+
+        # Validate incoming ID (must be alphanumeric with dashes, max 64 chars)
+        if ($incoming_id !== null && preg_match('/^[a-zA-Z0-9\-]{1,64}$/', $incoming_id)) {
+            $this->request_id = $incoming_id;
+        } else {
+            $this->request_id = $this->generate_request_id();
+        }
+    }
+
+    /**
+     * Sets the X-Request-ID header in the response.
+     */
+    private function set_request_id_header(): void {
+        header('X-Request-ID: ' . $this->request_id);
     }
 
     /**
@@ -1032,12 +1152,24 @@ class Endpoint {
         $this->restapi_settings = new RESTAPISettings();
         $this->model = new $this->model();
 
+        # Initialize the request ID (from X-Request-ID header or generate new)
+        $this->init_request_id();
+
+        # Set the X-Request-ID response header early
+        $this->set_request_id_header();
+
+        # Create audit logger with the request ID
+        $audit_logger = new AuditLogger($this->request_id);
+
         try {
             # First, ensure the API is enabled before allowing the call
             $this->check_enabled();
 
             # Ensure API is enabled and the receiving interface is allowed to answer API calls.
             $this->check_interface_allowed();
+
+            # Check rate limiting before processing the request
+            $this->check_rate_limit();
 
             # Checks client authentication and authorization if required
             if ($this->requires_auth) {
@@ -1107,6 +1239,9 @@ class Endpoint {
         # Send the Response through the response handler for any final processing
         $response = $this->response_handler($response);
 
+        # Log the audit event
+        $this->log_audit_event($audit_logger, $response);
+
         # Format the HTTP response as JSON and set response code
         try {
             http_response_code($response->code);
@@ -1117,6 +1252,49 @@ class Endpoint {
             $content_handler = new JSONContentHandler();
             return $content_handler->encode($response->to_representation(), context: $response) . PHP_EOL;
         }
+    }
+
+    /**
+     * Logs an audit event for the current request.
+     * @param AuditLogger $logger The audit logger instance.
+     * @param Response $response The response being sent.
+     */
+    private function log_audit_event(AuditLogger $logger, Response $response): void {
+        # Determine the action based on the HTTP method
+        $action = match ($this->request_method) {
+            'GET' => 'READ',
+            'POST' => 'CREATE',
+            'PUT' => 'REPLACE',
+            'PATCH' => 'UPDATE',
+            'DELETE' => 'DELETE',
+            default => $this->request_method,
+        };
+
+        # For GET requests, use the lightweight logging method
+        if ($this->request_method === 'GET') {
+            $logger->log_read(
+                endpoint: $this->url,
+                method: $this->request_method,
+                user: $this->client?->username ?? 'anonymous',
+                ip_address: $this->client?->ip_address ?? ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'),
+                status_code: $response->code,
+            );
+            return;
+        }
+
+        # For write operations, log full details
+        $logger->log(
+            action: $action,
+            endpoint: $this->url,
+            method: $this->request_method,
+            resource: $this->model?->get_class_shortname(),
+            resource_id: $this->request_data['id'] ?? null,
+            user: $this->client?->username ?? 'anonymous',
+            ip_address: $this->client?->ip_address ?? ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'),
+            status_code: $response->code,
+            request_data: $this->request_data,
+            response_data: $response->to_representation(),
+        );
     }
 
     /**

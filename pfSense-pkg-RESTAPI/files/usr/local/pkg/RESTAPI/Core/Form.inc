@@ -218,13 +218,13 @@ class Form {
                 ->addGlobal(
                     new \Form_Button(
                         name: $button_name,
-                        title: $button_params['title'] ?: $button_name,
-                        link: $button_params['link'],
-                        icon: $button_params['icon'],
+                        title: $button_params['title'] ?? $button_name,
+                        link: $button_params['link'] ?? null,
+                        icon: $button_params['icon'] ?? null,
                     ),
                 )
                 ->addClass(implode(' ', $button_params['classes'] ?? []))
-                ->setOnclick($button_params['on_click']);
+                ->setOnclick($button_params['on_click'] ?? '');
         }
 
         return $form;

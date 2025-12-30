@@ -91,7 +91,7 @@ class Auth {
 
         # Assign required privileges
         $this->required_privileges = $required_privileges;
-        $this->ip_address = $_SERVER['REMOTE_ADDR'] ?: 'unknown IP';
+        $this->ip_address = $_SERVER['REMOTE_ADDR'] ?? 'unknown IP';
 
         # Use the class shortname as the default verbose name if none was set by a child class
         $this->verbose_name = $this->verbose_name ?: $this->get_class_shortname();
@@ -228,10 +228,15 @@ class Auth {
      * $identifier is not found, an empty string will be returned.
      */
     public static function get_auth_key(string $identifier): string {
+        # Return empty string if no authorization header is present
+        if (!isset($_SERVER['HTTP_AUTHORIZATION'])) {
+            return '';
+        }
+
         # Obtain the key from the authorization header.
-        $auth_header = explode(' ', $_SERVER['HTTP_AUTHORIZATION']);
-        $token_type = $auth_header[0];
-        $secret = $auth_header[1] ?: '';
+        $auth_header = explode(' ', $_SERVER['HTTP_AUTHORIZATION'], 2);
+        $token_type = $auth_header[0] ?? '';
+        $secret = $auth_header[1] ?? '';
 
         # Ensure the value was passed in with the same identifier.
         if (strtolower($token_type) === strtolower($identifier)) {

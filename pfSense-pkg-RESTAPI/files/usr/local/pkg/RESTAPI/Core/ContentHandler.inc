@@ -217,7 +217,7 @@ class ContentHandler {
      */
     public static function get_encode_mime_type(): string {
         # Obtain the requested MIME type from the HTTP Accept header sent by the remote client.
-        $mime_type = strtolower($_SERVER['HTTP_ACCEPT']);
+        $mime_type = strtolower($_SERVER['HTTP_ACCEPT'] ?? '');
 
         # Assume the default if the Accept header is empty or any MIME type was requested
         if (empty($mime_type) or $mime_type === '*/*') {
@@ -240,9 +240,9 @@ class ContentHandler {
      * @return string The MIME type to be used as requested in the HTTP Content-Header header.
      */
     public static function get_decode_mime_type(): string {
-        # Obtain the requested MIME type from the HTTP Accept header sent by the remote client.
-        $mime_type = strtolower($_SERVER['HTTP_CONTENT_TYPE']);
-        $request_method = strtoupper($_SERVER['REQUEST_METHOD']);
+        # Obtain the requested MIME type from the HTTP Content-Type header sent by the remote client.
+        $mime_type = strtolower($_SERVER['HTTP_CONTENT_TYPE'] ?? $_SERVER['CONTENT_TYPE'] ?? '');
+        $request_method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
         # Assume the default content-type based on the request method if no content-type was provided
         if (empty($mime_type)) {

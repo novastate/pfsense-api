@@ -27,7 +27,7 @@ class FirewallScheduleTimeRange extends Model {
         $this->always_apply = true;
         $this->many_minimum = 1;
 
-        # Set model fieldsf
+        # Set model fields
         $this->position = new IntegerField(
             choices: [1, 2, 3, 4, 5, 6, 7],
             allow_null: true,
@@ -109,9 +109,10 @@ class FirewallScheduleTimeRange extends Model {
      */
     public function validate_hour(string $hour): string {
         # Separate the $hour values start and end times so they can be validated individually
-        $start_time = explode('-', $hour)[0] ?: '';
+        $hour_parts = explode('-', $hour, 2);
+        $start_time = $hour_parts[0] ?? '';
         $start_time_mins = substr($start_time, offset: -2);
-        $end_time = explode('-', $hour)[1] ?: '';
+        $end_time = $hour_parts[1] ?? '';
         $end_time_mins = substr($end_time, offset: -2);
 
         # Throw an error if $hour is not a 24-hour time range (i.e. 0:00-23:59)

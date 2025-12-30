@@ -44,6 +44,17 @@ class RESTAPISettings extends Model {
     public StringField $ha_sync_hosts;
     public StringField $ha_sync_username;
     public StringField $ha_sync_password;
+    public BooleanField $rate_limit_enabled;
+    public IntegerField $rate_limit_per_minute;
+    public IntegerField $rate_limit_per_hour;
+    public IntegerField $rate_limit_burst;
+    public StringField $rate_limit_whitelist;
+    public BooleanField $webhooks_enabled;
+    public BooleanField $audit_logging;
+    public BooleanField $audit_log_reads;
+    public IntegerField $audit_log_retention;
+    public BooleanField $response_caching;
+    public IntegerField $cache_ttl;
 
     public function __construct(mixed $id = null, mixed $parent_id = null, mixed $data = [], mixed ...$options) {
         # Obtain the API config index and set the config path to the API configuration
@@ -203,6 +214,96 @@ class RESTAPISettings extends Model {
             verbose_name: 'HA sync password',
             help_text: "Sets the password to use when authenticating for HA sync processes. This must be the password
             for the user defined in `ha_sync_username` and must be the same on all hosts defined in `ha_sync_hosts`.",
+        );
+        $this->rate_limit_enabled = new BooleanField(
+            default: true,
+            indicates_true: 'enabled',
+            indicates_false: 'disabled',
+            verbose_name: 'rate limiting',
+            help_text: 'Enables or disables API rate limiting. When enabled, clients are limited to a configurable ' .
+                'number of requests per minute and per hour to prevent abuse and ensure fair usage.',
+        );
+        $this->rate_limit_per_minute = new IntegerField(
+            default: 60,
+            minimum: 1,
+            maximum: 1000,
+            verbose_name: 'requests per minute',
+            help_text: 'Sets the maximum number of API requests allowed per minute per client. Default is 60.',
+        );
+        $this->rate_limit_per_hour = new IntegerField(
+            default: 1000,
+            minimum: 60,
+            maximum: 50000,
+            verbose_name: 'requests per hour',
+            help_text: 'Sets the maximum number of API requests allowed per hour per client. Default is 1000.',
+        );
+        $this->rate_limit_burst = new IntegerField(
+            default: 10,
+            minimum: 0,
+            maximum: 100,
+            verbose_name: 'burst allowance',
+            help_text: 'Sets additional requests allowed for burst traffic above the per-minute limit. ' .
+                'This allows short bursts of traffic while still enforcing overall limits. Default is 10.',
+        );
+        $this->rate_limit_whitelist = new StringField(
+            default: '',
+            allow_empty: true,
+            verbose_name: 'rate limit whitelist',
+            validators: [new IPAddressValidator(allow_ipv4: true, allow_ipv6: true, allow_fqdn: false)],
+            many: true,
+            delimiter: ',',
+            help_text: 'A comma-separated list of IP addresses that are exempt from rate limiting. ' .
+                'Localhost (127.0.0.1, ::1) is always exempt.',
+        );
+        $this->webhooks_enabled = new BooleanField(
+            default: false,
+            indicates_true: 'enabled',
+            indicates_false: 'disabled',
+            verbose_name: 'webhooks',
+            help_text: 'Enables or disables webhook event notifications. When enabled, the API will send ' .
+                'HTTP POST requests to configured webhook URLs when resources are created, updated, or deleted.',
+        );
+        $this->audit_logging = new BooleanField(
+            default: false,
+            indicates_true: 'enabled',
+            indicates_false: 'disabled',
+            verbose_name: 'audit logging',
+            help_text: 'Enables or disables API audit logging. When enabled, all API requests are logged ' .
+                'to /var/log/restapi/audit.log for compliance and debugging.',
+        );
+        $this->audit_log_reads = new BooleanField(
+            default: false,
+            indicates_true: 'enabled',
+            indicates_false: 'disabled',
+            verbose_name: 'log read operations',
+            conditions: ['audit_logging' => true],
+            help_text: 'Enables or disables logging of GET requests. Disabling this reduces log volume ' .
+                'but only write operations (POST, PATCH, PUT, DELETE) are logged.',
+        );
+        $this->audit_log_retention = new IntegerField(
+            default: 90,
+            minimum: 7,
+            maximum: 365,
+            verbose_name: 'log retention days',
+            conditions: ['audit_logging' => true],
+            help_text: 'Number of days to keep audit log entries before automatic cleanup.',
+        );
+        $this->response_caching = new BooleanField(
+            default: false,
+            indicates_true: 'enabled',
+            indicates_false: 'disabled',
+            verbose_name: 'response caching',
+            help_text: 'Enables or disables API response caching. When enabled, GET responses are cached ' .
+                'in memory (using APCu if available) to improve performance. Supports conditional requests ' .
+                'via ETag/If-None-Match headers.',
+        );
+        $this->cache_ttl = new IntegerField(
+            default: 300,
+            minimum: 30,
+            maximum: 3600,
+            verbose_name: 'cache TTL',
+            conditions: ['response_caching' => true],
+            help_text: 'Time-to-live (in seconds) for cached responses. Default is 300 (5 minutes).',
         );
 
         parent::__construct($id, $parent_id, $data, ...$options);

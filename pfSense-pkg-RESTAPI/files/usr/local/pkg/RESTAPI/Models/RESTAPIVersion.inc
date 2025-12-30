@@ -121,7 +121,8 @@ class RESTAPIVersion extends Model {
             if (str_starts_with($pkg_line, 'Version')) {
                 # Locate the version and format it to a standard semantic version format (x.x.x)
                 $version = str_replace(' ', '', $pkg_line);
-                $version = explode(':', $version)[1];
+                $version_parts = explode(':', $version, 2);
+                $version = $version_parts[1] ?? '';
                 $version = strlen($version) === 3 ? $version . '.0' : $version;
                 $version = str_replace('_', '.', $version);
                 return "v$version";

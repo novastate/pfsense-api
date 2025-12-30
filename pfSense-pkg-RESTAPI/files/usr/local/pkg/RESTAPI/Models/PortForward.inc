@@ -35,7 +35,7 @@ class PortForward extends Model {
     public BooleanField $nosync;
     public StringField $descr;
     public StringField $natreflection;
-    public ForeignModelField $associated_rule_id;
+    public StringField $associated_rule_id;
     public UnixTimeField $created_time;
     public StringField $created_by;
     public UnixTimeField $updated_time;
@@ -141,17 +141,14 @@ class PortForward extends Model {
             help_text: 'The NAT reflection mode to use for traffic matching this port forward rule. Set to `null` to ' .
                 'use the system default.',
         );
-        $this->associated_rule_id = new ForeignModelField(
-            model_name: 'FirewallRule',
-            model_field: 'associated_rule_id',
-            allowed_keywords: ['', 'new', 'pass'],
+        $this->associated_rule_id = new StringField(
             default: '',
             allow_empty: true,
             internal_name: 'associated-rule-id',
             help_text: 'The associated firewall rule mode. Use an empty string to require a separate firewall rule ' .
                 'to be created to pass traffic matching this port forward rule. Use `new` to create a new associated ' .
                 'firewall rule to pass traffic matching this port forward rule. Use `pass` to automatically pass ' .
-                'traffic matching this port forward rule without the need for a firewall rule.   Otherwise, you can ' .
+                'traffic matching this port forward rule without the need for a firewall rule. Otherwise, you can ' .
                 'specify the `associated_rule_id` of an existing firewall rule to associate with this port forward rule.',
         );
         $this->created_time = new UnixTimeField(

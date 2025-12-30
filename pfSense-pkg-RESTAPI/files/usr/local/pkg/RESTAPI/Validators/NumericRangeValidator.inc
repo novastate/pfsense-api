@@ -33,7 +33,7 @@ class NumericRangeValidator extends RESTAPI\Core\Validator {
      */
     public function validate(mixed $value, string $field_name = '') {
         # Ensure the value being validated is either an integer or a float (double)
-        if (!is_integer($value) and !is_float($value)) {
+        if (!is_int($value) and !is_float($value)) {
             throw new ServerError(
                 message: 'NumericRangeValidator can only be used on integer or float values.',
                 response_id: 'NUMERIC_RANGE_VALIDATOR_UNSUPPORTED_TYPE',

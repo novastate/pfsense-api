@@ -31,7 +31,7 @@ function is_assoc_array(array $array): bool {
     # Loop through the keys of this array to check for non-associative indexing
     foreach (array_keys($array) as $key) {
         # This is an associative array if the key is not an integer, or the index is not sequential
-        if (!is_integer($key) or $key !== $index) {
+        if (!is_int($key) or $key !== $index) {
             return true;
         }
 
@@ -103,7 +103,7 @@ function bandwidth_to_bits(int $bandwidth, string $scale): int {
  * @param string $username The username portion for basic authentication (if applicable)
  * @param string $password The password portion for basic authentication (if applicable)
  * @param bool $validate_certs Enables or disables TLS certificate verification.
- * @return bool|string The response from the remote host.
+ * @return bool|string The response from the remote host, or false on failure.
  */
 function http_request(
     string $url,
@@ -120,10 +120,15 @@ function http_request(
     $headers[] = 'content-type: application/json';
     $headers[] = 'content-length: ' . strlen($data);
 
-    # Setup cURL options
+    # Initialize cURL and check for failure
     $ch = curl_init($url);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, (int) $validate_certs);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, (int) $validate_certs);
+    if ($ch === false) {
+        return false;
+    }
+
+    # Setup cURL options
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $validate_certs ? 2 : 0);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $validate_certs);
     curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
     curl_setopt($ch, CURLOPT_TIMEOUT, 10);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);

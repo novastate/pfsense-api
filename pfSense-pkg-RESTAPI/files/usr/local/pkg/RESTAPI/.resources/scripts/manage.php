@@ -17,6 +17,7 @@ require_once 'RESTAPI/autoloader.inc';
 
 use RESTAPI\Caches\PrivilegesCache;
 use RESTAPI\Core\Cache;
+use RESTAPI\Core\WebhookDispatcher;
 use RESTAPI\Dispatchers\WebGUIRestartDispatcher;
 use RESTAPI\Models\RESTAPIJWT;
 use RESTAPI\Models\RESTAPISettings;
@@ -441,6 +442,24 @@ function version(): void {
 }
 
 /**
+ * Processes queued webhook deliveries.
+ * This is called asynchronously by WebhookDispatcher::process_queue_async()
+ */
+function process_webhooks(): void {
+    WebhookDispatcher::process_queue();
+}
+
+/**
+ * Cleans up old webhook queue files.
+ * @param int $max_age Maximum age in seconds (default 24 hours).
+ */
+function cleanup_webhooks(int $max_age = 86400): void {
+    echo 'Cleaning up old webhook queue files... ';
+    WebhookDispatcher::cleanup_queue($max_age);
+    echo 'done.' . PHP_EOL;
+}
+
+/**
  * Prints the pfsense-restapi help page.
  */
 function help(): void {
@@ -472,87 +491,98 @@ function help(): void {
     echo PHP_EOL;
 }
 
+# Get command from argv with safe access
+$command = $argv[1] ?? null;
+
 # BUILD_FORMS COMMAND
-if ($argv[1] == 'buildforms') {
+if ($command === 'buildforms') {
     build_forms();
 }
 # REMOVE_FORMS COMMAND
-elseif ($argv[1] == 'removeforms') {
+elseif ($command === 'removeforms') {
     remove_forms();
 }
 # BUILDENDPOINTS COMMAND
-elseif ($argv[1] == 'buildendpoints') {
+elseif ($command === 'buildendpoints') {
     build_endpoints();
 }
 # BUILDPRIVS COMMAND
-elseif ($argv[1] == 'buildprivs') {
+elseif ($command === 'buildprivs') {
     build_privs();
 }
 # GENERATEDOCUMENTATION COMMAND
-elseif ($argv[1] == 'buildschemas') {
+elseif ($command === 'buildschemas') {
     build_schemas();
 }
 # NOTIFY_DISPATCHER COMMAND
-elseif ($argv[1] == 'notifydispatcher') {
+elseif ($command === 'notifydispatcher') {
     # Decode JSON arguments if they were provided and notify the Dispatcher
-    $arguments = $argv[3] ? json_decode($argv[3], associative: true) : [];
-    notify_dispatcher(dispatcher_name: $argv[2], arguments: $arguments);
+    $arguments = isset($argv[3]) ? json_decode($argv[3], associative: true) : [];
+    notify_dispatcher(dispatcher_name: $argv[2] ?? '', arguments: $arguments);
 }
 # SCHEDULE_DISPATCHER COMMAND
-elseif ($argv[1] == 'scheduledispatchers') {
+elseif ($command === 'scheduledispatchers') {
     schedule_dispatchers();
 }
 # UNSCHEDULE_DISPATCHER COMMAND
-elseif ($argv[1] == 'unscheduledispatchers') {
+elseif ($command === 'unscheduledispatchers') {
     unschedule_dispatchers();
 }
 # REFRESH_CACHE COMMAND
-elseif ($argv[1] == 'refreshcache') {
-    refresh_cache(cache_name: $argv[2]);
+elseif ($command === 'refreshcache') {
+    refresh_cache(cache_name: $argv[2] ?? '');
 }
 # RUNTESTS COMMAND
-elseif ($argv[1] == 'runtests') {
-    run_tests(contains: $argv[2]);
+elseif ($command === 'runtests') {
+    run_tests(contains: $argv[2] ?? '');
 }
 # RESTART_WEBGUI COMMAND
-elseif ($argv[1] == 'restartwebgui') {
+elseif ($command === 'restartwebgui') {
     restart_webgui();
 }
 # BACKUP COMMAND
-elseif ($argv[1] == 'backup') {
+elseif ($command === 'backup') {
     backup();
 }
 # RESTORE COMMAND
-elseif ($argv[1] == 'restore') {
+elseif ($command === 'restore') {
     restore();
     sync();
 }
 # SYNC COMMAND
-elseif ($argv[1] == 'sync') {
+elseif ($command === 'sync') {
     sync();
 }
 # UPDATE COMMAND
-elseif ($argv[1] == 'update') {
+elseif ($command === 'update') {
     update();
 }
 # REVERT COMMAND
-elseif ($argv[1] == 'revert') {
+elseif ($command === 'revert') {
     revert($argv[2] ?? '');
 }
 # DELETE COMMAND
-elseif ($argv[1] == 'delete') {
+elseif ($command === 'delete') {
     delete();
 }
 # ROTATESERVERKEY COMMAND
-elseif ($argv[1] == 'rotateserverkey') {
+elseif ($command === 'rotateserverkey') {
     rotate_server_key();
 }
 # VERSION COMMAND
-elseif ($argv[1] == 'version') {
+elseif ($command === 'version') {
     version();
 }
+# WEBHOOKPROCESSOR COMMAND (called internally by async webhook dispatch)
+elseif ($command === 'webhookprocessor') {
+    process_webhooks();
+}
+# CLEANUPWEBHOOKS COMMAND
+elseif ($command === 'cleanupwebhooks') {
+    cleanup_webhooks();
+}
 # HELP COMMAND
-elseif (in_array($argv[1], ['help', null])) {
+elseif ($command === 'help' || $command === null) {
     help();
 }
 # UNKNOWN COMMAND/DEFAULT

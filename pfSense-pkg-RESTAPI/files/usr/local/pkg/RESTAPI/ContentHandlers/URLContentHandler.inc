@@ -17,7 +17,7 @@ class URLContentHandler extends ContentHandler {
      * @return string|null The request data parsed from the query string.
      */
     public function get_content(): ?string {
-        return $_SERVER['QUERY_STRING'] ?: file_get_contents('php://input');
+        return ($_SERVER['QUERY_STRING'] ?? '') ?: file_get_contents('php://input');
     }
 
     /**

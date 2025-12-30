@@ -63,8 +63,9 @@ class StaticRoute extends Model {
         }
 
         # Extract the address and subnet from the CIDR
-        $addr = explode('/', $network)[0];
-        $subnet = explode('/', $network)[1];
+        $parts = explode('/', $network, 2);
+        $addr = $parts[0] ?? '';
+        $subnet = $parts[1] ?? '';
 
         # Find the network address for the subnet
         if ($this->network->has_label('is_subnetv4')) {

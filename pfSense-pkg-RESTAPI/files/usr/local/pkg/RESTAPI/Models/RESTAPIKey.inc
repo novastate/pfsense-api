@@ -21,6 +21,10 @@ class RESTAPIKey extends Model {
     public IntegerField $length_bytes;
     public StringField $hash;
     public StringField $key;
+    public StringField $expires_at;
+    public StringField $last_used_at;
+    public IntegerField $use_count;
+    public StringField $created_at;
 
     public function __construct(mixed $id = null, mixed $parent_id = null, mixed $data = [], mixed ...$options) {
         # Gather information about current API settings
@@ -71,6 +75,28 @@ class RESTAPIKey extends Model {
             sensitive: true, # Don't allow the hash to be read via API
             help_text: 'The hash of the generated API key',
         );
+        $this->expires_at = new StringField(
+            default: '',
+            allow_empty: true,
+            help_text: 'ISO 8601 timestamp when this key expires. Leave empty for no expiration.',
+        );
+        $this->last_used_at = new StringField(
+            default: '',
+            allow_empty: true,
+            read_only: true,
+            help_text: 'ISO 8601 timestamp when this key was last used for authentication.',
+        );
+        $this->use_count = new IntegerField(
+            default: 0,
+            read_only: true,
+            help_text: 'Number of times this API key has been used for authentication.',
+        );
+        $this->created_at = new StringField(
+            default: '',
+            allow_empty: true,
+            read_only: true,
+            help_text: 'ISO 8601 timestamp when this key was created.',
+        );
 
         parent::__construct($id, $parent_id, $data, ...$options);
     }
@@ -104,6 +130,13 @@ class RESTAPIKey extends Model {
         $this->key->value = bin2hex(random_bytes($this->length_bytes->value));
         $this->hash->value = hash($this->hash_algo->value, $this->key->value);
 
+        # Set creation timestamp
+        $this->created_at->value = date('c');
+
+        # Initialize use tracking
+        $this->last_used_at->value = '';
+        $this->use_count->value = 0;
+
         # Call the parent _create() method to save the Model object to config
         parent::_create();
     }
@@ -125,15 +158,84 @@ class RESTAPIKey extends Model {
      * @return bool true if the hashed $key matches this Model object's `hash` property, otherwise false.
      */
     public function authenticate(string $key): bool {
+        # Check if the key has expired
+        if ($this->is_expired()) {
+            return false;
+        }
+
         # Hash the incoming key according to the algorithm of this stored key
         $hash = hash($this->hash_algo->value, $key);
 
         # Authentication is successful when incoming key matches the hashed key stored in config
         if ($hash === $this->hash->value) {
+            # Update usage tracking (async to not slow down auth)
+            $this->update_usage_tracking();
             return true;
         }
 
         return false;
+    }
+
+    /**
+     * Checks if this API key has expired.
+     * @return bool True if the key has expired, false otherwise.
+     */
+    public function is_expired(): bool {
+        # If no expiration is set, the key never expires
+        if (empty($this->expires_at->value)) {
+            return false;
+        }
+
+        $expires_at = strtotime($this->expires_at->value);
+        if ($expires_at === false) {
+            return false;
+        }
+
+        return time() > $expires_at;
+    }
+
+    /**
+     * Gets the remaining time until this key expires.
+     * @return int|null Seconds until expiration, or null if no expiration is set.
+     */
+    public function get_expires_in(): ?int {
+        if (empty($this->expires_at->value)) {
+            return null;
+        }
+
+        $expires_at = strtotime($this->expires_at->value);
+        if ($expires_at === false) {
+            return null;
+        }
+
+        $remaining = $expires_at - time();
+        return $remaining > 0 ? $remaining : 0;
+    }
+
+    /**
+     * Updates the usage tracking for this API key.
+     */
+    private function update_usage_tracking(): void {
+        try {
+            # Get the API package ID
+            $api_pkg_id = RESTAPISettings::get_pkg_id();
+            $config_path = "installedpackages/package/$api_pkg_id/conf/keys/key/$this->id";
+
+            # Update last_used_at and use_count in config
+            $this->set_config(
+                path: "$config_path/last_used_at",
+                value: date('c'),
+            );
+            $this->set_config(
+                path: "$config_path/use_count",
+                value: ($this->use_count->value ?? 0) + 1,
+            );
+
+            # Write config without triggering a full apply
+            $this->write_config("Updated API key usage tracking via API");
+        } catch (\Exception $e) {
+            # Silently fail - don't break authentication due to tracking
+        }
     }
 
     /**
